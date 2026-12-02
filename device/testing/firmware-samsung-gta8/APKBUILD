@@ -2,8 +2,8 @@
 maintainer="Simeon Huang <hzwhuang@gmail.com>"
 pkgname=firmware-samsung-gta8
 pkgver=1
-pkgrel=1
-pkgdesc="Wireless (UWE5622) and touchscreen (Novatek) firmware for Samsung Galaxy Tab A8 (SM-X200/SM-X205)"
+pkgrel=2
+pkgdesc="Wireless (UWE5622) and touchscreen (Novatek/Himax) firmware for Samsung Galaxy Tab A8 (SM-X200/SM-X205)"
 url="https://github.com/librehat/gta8-sm-x200-linux"
 arch="aarch64"
 license="proprietary"
@@ -43,7 +43,7 @@ package() {
 	local ts_found=0
 	local ts_dir
 	for ts_dir in "$builddir/touchscreen" "$builddir"; do
-		for f in "$ts_dir"/nt36523b*.bin; do
+		for f in "$ts_dir"/nt36523b*.bin "$ts_dir"/hx83102e*.bin; do
 			[ -f "$f" ] || continue
 			local bname="${f##*/}"
 			install -Dm644 "$f" \
