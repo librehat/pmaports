@@ -24,13 +24,9 @@ _pmb_recommends="
 	krecorder
 	kweather
 	plasma-camera
-	plasma-dialer
 	plasma-mobile-sounds
-	plasma-phonebook
 	qmlkonsole
-	spacebar
 	ttyescape
-	vvmplayer
 	"
 source="
 	kscreenlockerrc
