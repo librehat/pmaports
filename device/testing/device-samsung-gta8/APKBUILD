@@ -3,7 +3,7 @@ maintainer="Simeon Huang <hzwhuang@gmail.com>"
 pkgname=device-samsung-gta8
 pkgdesc="Samsung Galaxy Tab A8 10.5 (2021)"
 pkgver=1
-pkgrel=13
+pkgrel=14
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -17,12 +17,13 @@ depends="
 	postmarketos-base
 "
 makedepends="devicepkg-dev"
-subpackages="$pkgname-kwin $pkgname-systemd"
+subpackages="$pkgname-kwin $pkgname-plasma-mobile:plasma_mobile $pkgname-systemd"
 source="
 	deviceinfo
 	kernel-cmdline.conf
 	postprocess-bootimg.sh
 	kwinoutputconfig.json
+	org.kde.plasma.mobile.homescreen.folio.js
 	sprd-bt-attach.c
 	sprd-bt.service
 	80-device-samsung-gta8.preset
@@ -53,11 +54,20 @@ kwin() {
 		"$subpkgdir/etc/xdg/kwinoutputconfig.json"
 }
 
+plasma_mobile() {
+	install_if="$pkgname=$pkgver-r$pkgrel postmarketos-ui-plasma-mobile"
+	replaces="postmarketos-ui-plasma-mobile"
+	replaces_priority=100
+	install -Dm644 "$srcdir/org.kde.plasma.mobile.homescreen.folio.js" \
+		"$subpkgdir/usr/share/plasma/look-and-feel/org.kde.breeze.mobile/contents/plasmoidsetupscripts/org.kde.plasma.mobile.homescreen.folio.js"
+}
+
 sha512sums="
 9806e1e6e40f2c0874c99e1e1c1da275957d69796949e03906746361c6baf2adfae9cfbc47a43be14b839b6b5eb42776c8db58ad3c033bf502d41fe25bb5e1d0  deviceinfo
 7fe86fcf0cc6c9b4553f9605677c2a16b8415f5f6bd00638f46e4b9d793a3ae78c7de047a19493760b3677a7786ee657f0c7ef88a2a6dfd19f0fc5d3f35d78ce  kernel-cmdline.conf
 4208224c2c2b362212333fc16292de99f92920e4f2626547b5048c23ec2282bf5eaab5a68db5b5a82e48dcb587c70e89b2bcc5bf7f9dee34153910e72e0c25e4  postprocess-bootimg.sh
 ab5a7dfa9c03a62e308c2b9115d27de62732a27e9f4189722c98681c2387c54c96da696ee1df47cfa85c7aea0beeac766daccc487ee6522fea2a158cb168dc87  kwinoutputconfig.json
+94cc54d3a6bd3937f6215e5f8de77b7ddb2b961041b98e733dfc58c5abbe7760bf6c8831b67b91391323399290dab3eec4b5d6033013349a655e93bab68a43d9  org.kde.plasma.mobile.homescreen.folio.js
 f4acefed0ba302d2c4de5fdbe8dd113fe9239ae7434cdc97e76282e668249274da102b9309f4c7b0ef518e66d7b65a0885640f0788b5d4a56afe04ccbe0aef9b  sprd-bt-attach.c
 43100b8c33f9e468c1d63ac7b832bc308d901d7764699a7a7ccb0427fc1952bcb5451a198aa05193572636793f293242a309336fa6fc1a7b63e9f051f8cce90f  sprd-bt.service
 9864a878011fdfb837d38c50b0d1b8d67c231eb097dd06c78f97d5978e040615a1efddbf237d35b5179a438b9a88b3f71762de27ad4b6775e3e83018b0f1aab6  80-device-samsung-gta8.preset
