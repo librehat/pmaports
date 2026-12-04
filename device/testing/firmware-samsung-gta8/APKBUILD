@@ -2,8 +2,8 @@
 maintainer="Simeon Huang <hzwhuang@gmail.com>"
 pkgname=firmware-samsung-gta8
 pkgver=1
-pkgrel=2
-pkgdesc="Wireless (UWE5622) and touchscreen (Novatek/Himax) firmware for Samsung Galaxy Tab A8 (SM-X200/SM-X205)"
+pkgrel=3
+pkgdesc="Wireless (UWE5622), touchscreen (Novatek/Himax), and audio (AW882xx) firmware for Samsung Galaxy Tab A8 (SM-X200/SM-X205)"
 url="https://github.com/librehat/gta8-sm-x200-linux"
 arch="aarch64"
 license="proprietary"
@@ -54,5 +54,21 @@ package() {
 			ts_found=1
 		done
 		[ "$ts_found" = 1 ] && break
+	done
+
+	local audio_found=0
+	local audio_dir
+	for audio_dir in "$builddir/audio" "$builddir"; do
+		for f in "$audio_dir"/aw882xx_pid_*_acf.bin; do
+			[ -f "$f" ] || continue
+			local bname="${f##*/}"
+			install -Dm644 "$f" \
+				"$pkgdir/usr/lib/firmware/$bname"
+			mkdir -p "$pkgdir/usr/share/mkinitfs/files"
+			printf '/usr/lib/firmware/%s\n' "$bname" >> \
+				"$pkgdir/usr/share/mkinitfs/files/30-initramfs-$pkgname.files"
+			audio_found=1
+		done
+		[ "$audio_found" = 1 ] && break
 	done
 }
