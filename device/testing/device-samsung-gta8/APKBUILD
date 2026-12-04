@@ -3,7 +3,7 @@ maintainer="Simeon Huang <hzwhuang@gmail.com>"
 pkgname=device-samsung-gta8
 pkgdesc="Samsung Galaxy Tab A8 10.5 (2021)"
 pkgver=1
-pkgrel=14
+pkgrel=15
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -27,6 +27,8 @@ source="
 	sprd-bt-attach.c
 	sprd-bt.service
 	80-device-samsung-gta8.preset
+	ucm-samsung-gta8.conf
+	ucm-HiFi.conf
 "
 
 build() {
@@ -46,6 +48,13 @@ package() {
 		"$pkgdir/usr/lib/systemd/system/sprd-bt.service"
 	install -Dm644 "$srcdir/80-device-samsung-gta8.preset" \
 		"$pkgdir/usr/lib/systemd/system-preset/80-device-samsung-gta8.preset"
+	install -Dm644 "$srcdir/ucm-samsung-gta8.conf" \
+		"$pkgdir/usr/share/alsa/ucm2/Unisoc/ums512/samsung-gta8/samsung-gta8.conf"
+	install -Dm644 "$srcdir/ucm-HiFi.conf" \
+		"$pkgdir/usr/share/alsa/ucm2/Unisoc/ums512/samsung-gta8/HiFi.conf"
+	mkdir -p "$pkgdir/usr/share/alsa/ucm2/conf.d/samsung-gta8"
+	ln -s ../../Unisoc/ums512/samsung-gta8/samsung-gta8.conf \
+		"$pkgdir/usr/share/alsa/ucm2/conf.d/samsung-gta8/samsung-gta8.conf"
 }
 
 kwin() {
@@ -71,4 +80,6 @@ ab5a7dfa9c03a62e308c2b9115d27de62732a27e9f4189722c98681c2387c54c96da696ee1df47cf
 f4acefed0ba302d2c4de5fdbe8dd113fe9239ae7434cdc97e76282e668249274da102b9309f4c7b0ef518e66d7b65a0885640f0788b5d4a56afe04ccbe0aef9b  sprd-bt-attach.c
 43100b8c33f9e468c1d63ac7b832bc308d901d7764699a7a7ccb0427fc1952bcb5451a198aa05193572636793f293242a309336fa6fc1a7b63e9f051f8cce90f  sprd-bt.service
 9864a878011fdfb837d38c50b0d1b8d67c231eb097dd06c78f97d5978e040615a1efddbf237d35b5179a438b9a88b3f71762de27ad4b6775e3e83018b0f1aab6  80-device-samsung-gta8.preset
+6ec67ba25e01fc9c28cf5cf458533b87b6efb12508f0b26ace151dbd36fc3c3a81dec046ce2145bcb3720ffd493c073f81d167c9a3ade43f5af73c8634828b09  ucm-samsung-gta8.conf
+0707700d7e2fbdb790c8ad94b64e64876abd1ea4f85ab6815c1784611b756fd7e0daf7a3989e7fa3a99afef20fcaf5be2359484087e686390ba771e51aa127d3  ucm-HiFi.conf
 "
