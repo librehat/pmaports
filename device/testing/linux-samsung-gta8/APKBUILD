@@ -3,7 +3,7 @@ maintainer="Simeon Huang <hzwhuang@gmail.com>"
 _flavor="samsung-gta8"
 pkgname=linux-$_flavor
 pkgver=7.3.6
-pkgrel=20
+pkgrel=22
 pkgdesc="Linux mainline v7.3 kernel for Samsung Galaxy Tab A8 10.5 (2021)"
 arch="aarch64"
 _carch="arm64"
@@ -31,7 +31,7 @@ makedepends="
 	zstd
 "
 
-_commit="1250ebb384db51e20e588d8b23737ea98f8bc1c1"
+_commit="0478fb36383ec394367a1190e0f69d25940aa374"
 _config="config-$_flavor.$arch"
 
 builddir="$srcdir/linux-$_commit"
@@ -142,7 +142,7 @@ open(p, "wb").write(hdr + ent + dtb)
 }
 
 sha512sums="
-caddd2b6e8f6453904b188ac9896bb8631ecb08ba2647c19e72fb2dca9b39b5f62b3e175d68c2e16267015f1416f075bbb75d7c2d3b57fa91231f6a055141343  linux-samsung-gta8-1250ebb384db51e20e588d8b23737ea98f8bc1c1.tar.gz
-2460481a753000719654a83613fecde2090995919dc7e6787073bd3f2f2877374e2355787ecde7fbc2901e5a0f096aa9b65da08cfdbf3044277796899321e5a7  config-samsung-gta8.aarch64
+8eec596cde8434056908d1146439f276a52ed843b1929f8d757102230af2cf533a16326b96452085d879b48403042b240e5f5d0717481e88fada28d07592d8aa  linux-samsung-gta8-0478fb36383ec394367a1190e0f69d25940aa374.tar.gz
+7ecb826b9f7d5e7f35b61e2fb4884b0866ce47659b929f39f704e8037e6a1c83a57bbe011aa5d23671eb96082e516e5d42dbf2bf85d63ede63d437c35629422d  config-samsung-gta8.aarch64
 0d49a81856db19dec6182a37dd3fbbda92b9769a27ce02b1af7f44c990c29ca8d4057ee7e57d2ed7197d9c8cdfe483d1f9835ed556151f1ffc2bd6ebc0182666  reloc.S
 "
