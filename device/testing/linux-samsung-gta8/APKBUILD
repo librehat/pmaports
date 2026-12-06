@@ -31,7 +31,7 @@ makedepends="
 	zstd
 "
 
-_commit="03d8abcd960082badfd31d5bea00b31959ef5abf"
+_commit="365d6f4189b6a87fe206bea7fa2cac5725cf99fe"
 _config="config-$_flavor.$arch"
 
 builddir="$srcdir/linux-$_commit"
@@ -142,7 +142,7 @@ open(p, "wb").write(hdr + ent + dtb)
 }
 
 sha512sums="
-3d9fd557b2b214cd0c8bfe02fd1f4862b8572151715451e6f07c910045ebe0c8ff7f8e32f9f4b76352f81bc03f55359bf634b7bb6f30cdcf9d2f2c2aa6b8729b  linux-samsung-gta8-03d8abcd960082badfd31d5bea00b31959ef5abf.tar.gz
+512d3d50f8aac2880ed9de7ff814ac6c24863e7e1278bfc31e91b559c6eb8d77295fdac443d6d65d95fa965b2835ba2ac0f6625be725531e174b76ea0db08d4f  linux-samsung-gta8-365d6f4189b6a87fe206bea7fa2cac5725cf99fe.tar.gz
 2460481a753000719654a83613fecde2090995919dc7e6787073bd3f2f2877374e2355787ecde7fbc2901e5a0f096aa9b65da08cfdbf3044277796899321e5a7  config-samsung-gta8.aarch64
 0d49a81856db19dec6182a37dd3fbbda92b9769a27ce02b1af7f44c990c29ca8d4057ee7e57d2ed7197d9c8cdfe483d1f9835ed556151f1ffc2bd6ebc0182666  reloc.S
 "
