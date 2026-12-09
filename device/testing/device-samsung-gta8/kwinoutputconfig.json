@@ -3,9 +3,35 @@
         "name": "outputs",
         "data": [
             {
+                "autoBrightnessCurve": [
+                    [0, 0.15],
+                    [20, 0.45],
+                    [100, 0.7],
+                    [500, 1]
+                ],
                 "connectorName": "DSI-1",
                 "scale": 1.5,
                 "transform": "Rotated270"
+            }
+        ]
+    },
+    {
+        "name": "setups",
+        "data": [
+            {
+                "lidClosed": false,
+                "outputs": [
+                    {
+                        "enabled": true,
+                        "outputIndex": 0,
+                        "position": {
+                            "x": 0,
+                            "y": 0
+                        },
+                        "priority": 1,
+                        "replicationSource": ""
+                    }
+                ]
             }
         ]
     }
