@@ -1,0 +1,187 @@
+diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
+index ceedb3a..3ce8016 100644
+--- a/src/plasmacameramanager.cpp
++++ b/src/plasmacameramanager.cpp
+@@ -2,6 +2,8 @@
+ // SPDX-FileCopyrightText: 2025 Devin Lin <devin@kde.org>
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <QGuiApplication>
++#include <QScreen>
+ #include <QSize>
+ 
+ #include "camerasettings.h"
+@@ -32,6 +34,9 @@ PlasmaCameraManager::PlasmaCameraManager(QObject *parent)
+ 
+     m_orientationSensor.start();
+ 
++    connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, &PlasmaCameraManager::connectScreen);
++    connectScreen(QGuiApplication::primaryScreen());
++
+     // Listen to audio inputs changing, and change audio device if needed
+     QMediaDevices *mediaDevices = new QMediaDevices(this);
+     connect(mediaDevices, &QMediaDevices::audioInputsChanged, this, [this]() {
+@@ -496,6 +501,20 @@ void PlasmaCameraManager::setIsSavingVideo(bool isSavingVideo)
+     Q_EMIT isRecordingVideoChanged();
+ }
+ 
++static QtVideo::Rotation degreesToVideoRotation(int degrees)
++{
++    switch (((degrees % 360) + 360) % 360) {
++    case 90:
++        return QtVideo::Rotation::Clockwise90;
++    case 180:
++        return QtVideo::Rotation::Clockwise180;
++    case 270:
++        return QtVideo::Rotation::Clockwise270;
++    default:
++        return QtVideo::Rotation::None;
++    }
++}
++
+ void PlasmaCameraManager::processViewfinderFrame(const QImage &image)
+ {
+     if (image.isNull()) {
+@@ -503,24 +522,12 @@ void PlasmaCameraManager::processViewfinderFrame(const QImage &image)
+     }
+ 
+     m_currentFrame = image;
+-    QVideoFrame frame = QVideoFrame(image);
++    QVideoFrame frame(image);
+ 
+     // Do software rotation
+     // From testing, most drivers don't seem to implement hardware orientation correctly (CameraConfiguration::orientation),
+     // it either isn't supported or just crashes. So we will just use software rotation for best hardware compatibility.
+-    switch (m_plasmaCamera->softwareRotationDegrees()) {
+-    case 0:
+-        break;
+-    case 90:
+-        frame.setRotation(QtVideo::Rotation::Clockwise90);
+-        break;
+-    case 180:
+-        frame.setRotation(QtVideo::Rotation::Clockwise180);
+-        break;
+-    case 270:
+-        frame.setRotation(QtVideo::Rotation::Clockwise270);
+-        break;
+-    }
++    frame.setRotation(degreesToVideoRotation(viewfinderRotationDegrees()));
+ 
+     // Mirror output if requested
+     frame.setMirrored(m_plasmaCamera->mirrorOutput());
+@@ -528,8 +535,12 @@ void PlasmaCameraManager::processViewfinderFrame(const QImage &image)
+     // Add to sink
+     m_videoSink->setVideoFrame(frame);
+ 
+-    // Set as video frame for video recording
+-    m_videoFrame = std::move(frame);
++    // Set a separate video frame for recording so mutating rotation does not
++    // affect the explicitly-shared QVideoFrame already queued on m_videoSink.
++    QVideoFrame recordFrame(image);
++    recordFrame.setRotation(degreesToVideoRotation(m_plasmaCamera->softwareRotationDegrees()));
++    recordFrame.setMirrored(m_plasmaCamera->mirrorOutput());
++    m_videoFrame = std::move(recordFrame);
+     m_frameRecorded = false;
+ }
+ 
+@@ -669,6 +680,46 @@ void PlasmaCameraManager::updateFromOrientationSensor()
+     }
+ }
+ 
++void PlasmaCameraManager::connectScreen(QScreen *screen)
++{
++    if (m_screen == screen) {
++        return;
++    }
++    if (m_screen) {
++        disconnect(m_screen, &QScreen::orientationChanged, this, &PlasmaCameraManager::updateFromScreenOrientation);
++    }
++    m_screen = screen;
++    if (m_screen) {
++        connect(m_screen, &QScreen::orientationChanged, this, &PlasmaCameraManager::updateFromScreenOrientation);
++    }
++    updateFromScreenOrientation();
++}
++
++void PlasmaCameraManager::updateFromScreenOrientation()
++{
++    if (!m_screen) {
++        m_screenOrientationDegrees = 0;
++        return;
++    }
++    const QSizeF phys = m_screen->physicalSize();
++    const Qt::ScreenOrientation nativeOrientation =
++        (!phys.isEmpty() && phys.height() > phys.width())
++        ? Qt::PortraitOrientation
++        : Qt::LandscapeOrientation;
++    m_screenOrientationDegrees = m_screen->angleBetween(nativeOrientation, m_screen->orientation());
++    qInfo() << "Screen orientation updated:" << m_screen->orientation()
++            << "native:" << nativeOrientation
++            << "delta:" << m_screenOrientationDegrees;
++}
++
++int PlasmaCameraManager::viewfinderRotationDegrees() const
++{
++    if (!m_plasmaCamera) {
++        return 0;
++    }
++    return ((m_plasmaCamera->softwareRotationDegrees() + m_screenOrientationDegrees) % 360 + 360) % 360;
++}
++
+ int PlasmaCameraManager::captureImageInternal()
+ {
+     const int newImageCaptureId = m_imageCaptureNum + 1;
+@@ -689,5 +740,5 @@ int PlasmaCameraManager::captureImageInternal()
+ 
+ float PlasmaCameraManager::outputOrientationDegrees() const
+ {
+-    return m_plasmaCamera->softwareRotationDegrees() + m_orientationSensorDegrees;
++    return static_cast<float>((static_cast<int>(m_plasmaCamera->softwareRotationDegrees() + m_orientationSensorDegrees) % 360 + 360) % 360);
+ }
+diff --git a/src/plasmacameramanager.h b/src/plasmacameramanager.h
+index e9775f2..9d28ac3 100644
+--- a/src/plasmacameramanager.h
++++ b/src/plasmacameramanager.h
+@@ -6,6 +6,7 @@
+ 
+ #include <KAboutData>
+ #include <QOrientationSensor>
++#include <QPointer>
+ #include <QQmlEngine>
+ #include <QtMultimedia>
+ 
+@@ -15,6 +16,8 @@
+ 
+ #include "plasmacamera.h"
+ 
++class QScreen;
++
+ /*!
+  * \brief Manages the libcamera camera controller (similar to QMediaCaptureSession)
+  */
+@@ -216,6 +219,7 @@ private Q_SLOTS:
+     void processCaptureImage(const QQueue<QImage> &frames);
+     void processVideoFrame();
+     void updateFromOrientationSensor();
++    void updateFromScreenOrientation();
+ 
+     void setIsSavingVideo(bool isSavingVideo);
+ 
+@@ -236,6 +240,8 @@ private:
+     void setAudioRecordingEnabledInternal(bool enabled);
+ 
+     int captureImageInternal();
++    void connectScreen(QScreen *screen);
++    int viewfinderRotationDegrees() const;
+ 
+     /*!
+      * The amount of degrees to rotate the final output frame by.
+@@ -280,6 +286,8 @@ private:
+     // Device orientation for correct rotation
+     QOrientationSensor m_orientationSensor;
+     float m_orientationSensorDegrees = 0.0f;
++    QPointer<QScreen> m_screen;
++    int m_screenOrientationDegrees = 0;
+ 
+     // internal
+     Settings m_settings;
