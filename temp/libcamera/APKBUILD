@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
 pkgname=libcamera
 _pkgver=0.8.0
 pkgver=9999$_pkgver
-pkgrel=1
+pkgrel=5
 pkgdesc="Linux camera framework"
 url="https://libcamera.org/"
 arch="all"
@@ -47,6 +47,7 @@ subpackages="
 	qcam
 	"
 _tuning_files="
+	gc08a3.yaml
 	hi846.yaml
 	imx355.yaml
 	imx363.yaml
@@ -61,6 +62,8 @@ _tuning_files="
 source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libcamera-v$_pkgver.tar.gz
 	0001-libcamera-software_isp-Allow-limiting-output-sizes.patch
 	0002-libcamera-Add-quad-Bayer-CFA-layout-support.patch
+	0003-libcamera-simple-Add-sprd-camsys-with-Software-ISP.patch
+	0004-libcamera-software_isp-Autofocus-basics.patch
 	qcam.desktop
 	$_tuning_files
 	"
@@ -169,7 +172,10 @@ sha512sums="
 21ada092a1944c3476e0a254fe82d2775d2eb833d931dd051bd551a9f12ae596b3cd57f3792335d4ad86479e2247d23056d30e2631aa620897d067002c88e060  libcamera-v0.8.0.tar.gz
 e255545cdc1d3d0e68fd40c504d2c2a24ec9a89de9e26842e05cc6046cf79615be87b0b9f80a3637b1f130c0404ff5e0f7df5136334b05c1d4e24e3290738223  0001-libcamera-software_isp-Allow-limiting-output-sizes.patch
 7918e3e2eed6ea6413936c30c88b752ba7c2da568c75236b2f5740e311b7b16fc6b4cc21413f4751af252843d0b98ad45ca41033e65686a9e9cdfa8d05f467c2  0002-libcamera-Add-quad-Bayer-CFA-layout-support.patch
+0c525c4482d0755fdfd256e52714776907ca87e47f684d0076f52998c8604ce9af195bac1ccff81a7b7503a457f720fc727a7dc3a802c0b73a3181b3488697fa  0003-libcamera-simple-Add-sprd-camsys-with-Software-ISP.patch
+d10b6a390e7307f2559c55f1787b771ed82c05afd755f024ed447610baed4a1e3f9a283fce785084bd3f7410ce9915ccbca6e1cf2df6f172e421346420f9023f  0004-libcamera-software_isp-Autofocus-basics.patch
 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+96b4ca0d4538ebb7c8a56cae7bcf7f8ace1c786707bef42b57fc314e1ce925de52c03e6e0440907fcfa8586546f28929e0a08a23ef9c64566ca99247d2b21e93  gc08a3.yaml
 926933ed5aa6bc005471d8ddbbf49afaeb5034ac776c78bcba6655adc05b68be858923aac7887f8a8451a424113ed4d11c78856229a728abf031ebe747684e14  hi846.yaml
 4942edd551dcf51630246f71e600c17760d3574d5d45e5530d6cfeefe2c9ab1a812fbe220f8e89d92e19a499c592b2507c801ca4eb74cd15fcecb60bff5c650b  imx355.yaml
 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml

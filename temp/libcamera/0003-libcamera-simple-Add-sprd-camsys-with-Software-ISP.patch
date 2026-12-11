@@ -1,0 +1,25 @@
+From: Simeon Huang <hzwhuang@gmail.com>
+Date: Wed, 9 Dec 2026 22:15:00 +0000
+Subject: [PATCH 3/3] libcamera: simple: Add sprd-camsys with Software ISP support
+
+Enable the Unisoc/Spreadtrum camera subsystem (sprd-camsys) in the simple
+pipeline handler with Software ISP enabled so raw Bayer sensors attached
+to sprd-camsys work with libcamera.
+---
+ src/libcamera/pipeline/simple/simple.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index b38eb64446..b38eb64447 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -264,6 +264,7 @@ static const SimplePipelineInfo supportedDevices[] = {
+ 	{ "j721e-csi2rx", {}, true },
+ 	{ "mtk-seninf", { { "mtk-mdp", 3 } }, false },
+ 	{ "mxc-isi", {}, false },
+ 	{ "qcom-camss", {}, true },
++	{ "sprd-camsys", {}, true },
+ 	{ "sun6i-csi", {}, false },
+ };
+-- 
+2.56.0
