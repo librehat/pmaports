@@ -1,0 +1,1820 @@
+diff --git a/include/libcamera/internal/software_isp/software_isp.h b/include/libcamera/internal/software_isp/software_isp.h
+index 12e70ec..dbd8185 100644
+--- a/include/libcamera/internal/software_isp/software_isp.h
++++ b/include/libcamera/internal/software_isp/software_isp.h
+@@ -87,11 +87,11 @@ public:
+ 	Signal<FrameBuffer *> outputBufferReady;
+ 	Signal<uint32_t, uint32_t> ispStatsReady;
+ 	Signal<uint32_t, const ControlList &> metadataReady;
+-	Signal<const ControlList &> setSensorControls;
++	Signal<const ControlList &, const ControlList &> setSensorControls;
+ 
+ private:
+ 	void saveIspParams(uint32_t frame);
+-	void setSensorCtrls(const ControlList &sensorControls);
++	void setSensorCtrls(const ControlList &sensorControls, const ControlList &lensControls);
+ 	void statsReady(uint32_t frame, uint32_t bufferId);
+ 	void inputReady(FrameBuffer *input);
+ 	void outputReady(FrameBuffer *output);
+diff --git a/include/libcamera/internal/software_isp/swisp_stats.h b/include/libcamera/internal/software_isp/swisp_stats.h
+index 65d826f..a0f6f4a 100644
+--- a/include/libcamera/internal/software_isp/swisp_stats.h
++++ b/include/libcamera/internal/software_isp/swisp_stats.h
+@@ -17,7 +17,7 @@ namespace libcamera {
+ /**
+  * \brief Statistics for the Software ISP
+  *
+- * The software ISP computes two types of statistics:
++ * The software ISP computes the following types of statistics:
+  *
+  * - The accumulator counts the number of non-saturated pixels and sums their
+  *   R, G and B channels individually. Pixels that have any saturated channel
+@@ -27,6 +27,8 @@ namespace libcamera {
+  * - The histogram groups pixels in bins based on their luminance and counts
+  *   the number of pixels in each bin. Saturated pixels are included.
+  *
++ * - The variance value for autofocus.
++ *
+  * The value types are large enough to not overflow. Should they still overflow
+  * for some reason, no check is performed and they wrap around.
+  */
+@@ -56,6 +58,10 @@ struct SwIspStats {
+ 	 * \brief A histogram of luminance values of all the sampled pixels
+ 	 */
+ 	Histogram yHistogram;
++	/**
++	 * \brief A variance value for the autofocus algorithm
++	 */
++	double variance;
+ };
+ 
+ } /* namespace libcamera */
+diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
+index 6fe60e6..1e786e3 100644
+--- a/include/libcamera/internal/software_isp/swstats_cpu.h
++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
+@@ -38,14 +38,6 @@ public:
+ 	SwStatsCpu(const CameraManager &cm, bool quadBayer = false);
+ 	~SwStatsCpu() = default;
+ 
+-	/*
+-	 * The combination of pipeline + sensor delays means that
+-	 * exposure changes can take up to 3 frames to get applied,
+-	 * Run stats once every 4 frames to ensure any previous
+-	 * exposure changes have been applied.
+-	 */
+-	static constexpr uint32_t kStatPerNumFrames = 4;
+-
+ 	bool isValid() const { return sharedStats_.fd().isValid(); }
+ 
+ 	const SharedFD &getStatsFD() { return sharedStats_.fd(); }
+@@ -54,13 +46,14 @@ public:
+ 
+ 	int configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount = 1);
+ 	void setWindow(const Rectangle &window);
++	bool updating(uint32_t frame);
+ 	void startFrame(uint32_t frame);
+ 	void finishFrame(uint32_t frame, uint32_t bufferId);
+ 	void processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input);
+ 
+ 	void processLine0(uint32_t frame, unsigned int y, const uint8_t *src[], unsigned int statsBufferIndex = 0)
+ 	{
+-		if (frame % kStatPerNumFrames)
++		if (!updating(frame))
+ 			return;
+ 
+ 		if ((y & ySkipMask_) || y < static_cast<unsigned int>(window_.y) ||
+@@ -72,7 +65,7 @@ public:
+ 
+ 	void processLine2(uint32_t frame, unsigned int y, const uint8_t *src[], unsigned int statsBufferIndex = 0)
+ 	{
+-		if (frame % kStatPerNumFrames)
++		if (!updating(frame))
+ 			return;
+ 
+ 		if ((y & ySkipMask_) || y < static_cast<unsigned int>(window_.y) ||
+@@ -88,6 +81,14 @@ private:
+ 	using statsProcessFn = void (SwStatsCpu::*)(const uint8_t *src[], SwIspStats &stats);
+ 	using processFrameFn = void (SwStatsCpu::*)(MappedFrameBuffer &in);
+ 
++	/*
++	 * The combination of pipeline + sensor delays means that
++	 * exposure changes can take up to 3 frames to get applied,
++	 * Run stats once every 4 frames to ensure any previous
++	 * exposure changes have been applied.
++	 */
++	static constexpr uint32_t kStatPerNumFrames = 4;
++
+ 	int setupStandardBayerOrder(BayerFormat::Order order);
+ 	/* Bayer 8 bpp unpacked */
+ 	void statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats);
+@@ -128,6 +129,10 @@ private:
+ 	std::vector<SwIspStats> stats_;
+ 	SharedMemObject<SwIspStats> sharedStats_;
+ 	Benchmark bench_;
++
++	int *afPrevLine_ = nullptr;
++	bool afHasPrevRow_ = false;
++	unsigned int afCols_ = 0;
+ };
+ 
+ } /* namespace libcamera */
+diff --git a/include/libcamera/ipa/softisp.mojom b/include/libcamera/ipa/softisp.mojom
+index 52f60d9..2c249fd 100644
+--- a/include/libcamera/ipa/softisp.mojom
++++ b/include/libcamera/ipa/softisp.mojom
+@@ -10,6 +10,7 @@ import "include/libcamera/ipa/core.mojom";
+ 
+ struct IPAConfigInfo {
+ 	libcamera.ControlInfoMap sensorControls;
++	libcamera.ControlInfoMap lensControls;
+ };
+ 
+ interface IPASoftIspInterface {
+@@ -35,7 +36,7 @@ interface IPASoftIspInterface {
+ };
+ 
+ interface IPASoftIspEventInterface {
+-	setSensorControls(libcamera.ControlList sensorControls);
++	setSensorControls(libcamera.ControlList sensorControls, libcamera.ControlList lensControls);
+ 	paramsComputed(uint32 frame);
+ 	metadataReady(uint32 frame, libcamera.ControlList metadata);
+ };
+diff --git a/src/ipa/ipu3/algorithms/af.cpp b/src/ipa/ipu3/algorithms/af.cpp
+index e796b06..d37a6e6 100644
+--- a/src/ipa/ipu3/algorithms/af.cpp
++++ b/src/ipa/ipu3/algorithms/af.cpp
+@@ -59,25 +59,6 @@ namespace ipa::ipu3::algorithms {
+ 
+ LOG_DEFINE_CATEGORY(IPU3Af)
+ 
+-/**
+- * Maximum focus steps of the VCM control
+- * \todo should be obtained from the VCM driver
+- */
+-static constexpr uint32_t kMaxFocusSteps = 1023;
+-
+-/* Minimum focus step for searching appropriate focus */
+-static constexpr uint32_t kCoarseSearchStep = 30;
+-static constexpr uint32_t kFineSearchStep = 1;
+-
+-/* Max ratio of variance change, 0.0 < kMaxChange < 1.0 */
+-static constexpr double kMaxChange = 0.5;
+-
+-/* The numbers of frame to be ignored, before performing focus scan. */
+-static constexpr uint32_t kIgnoreFrame = 10;
+-
+-/* Fine scan range 0 < kFineRange < 1 */
+-static constexpr double kFineRange = 0.05;
+-
+ /* Settings for IPU3 AF filter */
+ static struct ipu3_uapi_af_filter_config afFilterConfigDefault = {
+ 	.y1_coeff_0 = { 0, 1, 3, 7 },
+@@ -105,8 +86,6 @@ static struct ipu3_uapi_af_filter_config afFilterConfigDefault = {
+  * image.
+  */
+ Af::Af()
+-	: focus_(0), bestFocus_(0), currentVariance_(0.0), previousVariance_(0.0),
+-	  coarseCompleted_(false), fineCompleted_(false)
+ {
+ }
+ 
+@@ -162,18 +141,7 @@ int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ 	grid.y_start = utils::alignDown(start.y, 2);
+ 	grid.y_start |= IPU3_UAPI_GRID_Y_START_EN;
+ 
+-	/* Initial max focus step */
+-	maxStep_ = kMaxFocusSteps;
+-
+-	/* Initial frame ignore counter */
+-	afIgnoreFrameReset();
+-
+-	/* Initial focus value */
+-	context.activeState.af.focus = 0;
+-	/* Maximum variance of the AF statistics */
+-	context.activeState.af.maxVariance = 0;
+-	/* The stable AF value flag. if it is true, the AF should be in a stable state. */
+-	context.activeState.af.stable = false;
++	afAlgo_.configure(context.activeState.af, context.ctrlMap, configInfo.lensControls);
+ 
+ 	return 0;
+ }
+@@ -194,151 +162,6 @@ void Af::prepare(IPAContext &context,
+ 	params->use.acc_af = 1;
+ }
+ 
+-/**
+- * \brief AF coarse scan
+- * \param[in] context The shared IPA context
+- *
+- * Find a near focused image using a coarse step. The step is determined by
+- * kCoarseSearchStep.
+- */
+-void Af::afCoarseScan(IPAContext &context)
+-{
+-	if (coarseCompleted_)
+-		return;
+-
+-	if (afNeedIgnoreFrame())
+-		return;
+-
+-	if (afScan(context, kCoarseSearchStep)) {
+-		coarseCompleted_ = true;
+-		context.activeState.af.maxVariance = 0;
+-		focus_ = context.activeState.af.focus -
+-			 (context.activeState.af.focus * kFineRange);
+-		context.activeState.af.focus = focus_;
+-		previousVariance_ = 0;
+-		maxStep_ = std::clamp(focus_ + static_cast<uint32_t>((focus_ * kFineRange)),
+-				      0U, kMaxFocusSteps);
+-	}
+-}
+-
+-/**
+- * \brief AF fine scan
+- * \param[in] context The shared IPA context
+- *
+- * Find an optimum lens position with moving 1 step for each search.
+- */
+-void Af::afFineScan(IPAContext &context)
+-{
+-	if (!coarseCompleted_)
+-		return;
+-
+-	if (afNeedIgnoreFrame())
+-		return;
+-
+-	if (afScan(context, kFineSearchStep)) {
+-		context.activeState.af.stable = true;
+-		fineCompleted_ = true;
+-	}
+-}
+-
+-/**
+- * \brief AF reset
+- * \param[in] context The shared IPA context
+- *
+- * Reset all the parameters to start over the AF process.
+- */
+-void Af::afReset(IPAContext &context)
+-{
+-	if (afNeedIgnoreFrame())
+-		return;
+-
+-	context.activeState.af.maxVariance = 0;
+-	context.activeState.af.focus = 0;
+-	focus_ = 0;
+-	context.activeState.af.stable = false;
+-	ignoreCounter_ = kIgnoreFrame;
+-	previousVariance_ = 0.0;
+-	coarseCompleted_ = false;
+-	fineCompleted_ = false;
+-	maxStep_ = kMaxFocusSteps;
+-}
+-
+-/**
+- * \brief AF variance comparison
+- * \param[in] context The IPA context
+- * \param[in] min_step The VCM movement step
+- *
+- * We always pick the largest variance to replace the previous one. The image
+- * with a larger variance also indicates it is a clearer image than previous
+- * one. If we find a negative derivative, we return immediately.
+- *
+- * \return True, if it finds a AF value.
+- */
+-bool Af::afScan(IPAContext &context, int min_step)
+-{
+-	if (focus_ > maxStep_) {
+-		/* If reach the max step, move lens to the position. */
+-		context.activeState.af.focus = bestFocus_;
+-		return true;
+-	} else {
+-		/*
+-		 * Find the maximum of the variance by estimating its
+-		 * derivative. If the direction changes, it means we have
+-		 * passed a maximum one step before.
+-		 */
+-		if ((currentVariance_ - context.activeState.af.maxVariance) >=
+-		    -(context.activeState.af.maxVariance * 0.1)) {
+-			/*
+-			 * Positive and zero derivative:
+-			 * The variance is still increasing. The focus could be
+-			 * increased for the next comparison. Also, the max variance
+-			 * and previous focus value are updated.
+-			 */
+-			bestFocus_ = focus_;
+-			focus_ += min_step;
+-			context.activeState.af.focus = focus_;
+-			context.activeState.af.maxVariance = currentVariance_;
+-		} else {
+-			/*
+-			 * Negative derivative:
+-			 * The variance starts to decrease which means the maximum
+-			 * variance is found. Set focus step to previous good one
+-			 * then return immediately.
+-			 */
+-			context.activeState.af.focus = bestFocus_;
+-			return true;
+-		}
+-	}
+-
+-	previousVariance_ = currentVariance_;
+-	LOG(IPU3Af, Debug) << " Previous step is "
+-			   << bestFocus_
+-			   << " Current step is "
+-			   << focus_;
+-	return false;
+-}
+-
+-/**
+- * \brief Determine the frame to be ignored
+- * \return Return True if the frame should be ignored, false otherwise
+- */
+-bool Af::afNeedIgnoreFrame()
+-{
+-	if (ignoreCounter_ == 0)
+-		return false;
+-	else
+-		ignoreCounter_--;
+-	return true;
+-}
+-
+-/**
+- * \brief Reset frame ignore counter
+- */
+-void Af::afIgnoreFrameReset()
+-{
+-	ignoreCounter_ = kIgnoreFrame;
+-}
+-
+ /**
+  * \brief Estimate variance
+  * \param[in] y_items The AF filter data set from the IPU3 statistics buffer
+@@ -373,33 +196,6 @@ double Af::afEstimateVariance(std::span<const y_table_item_t> y_items, bool isY1
+ 	return var_sum / y_items.size();
+ }
+ 
+-/**
+- * \brief Determine out-of-focus situation
+- * \param[in] context The IPA context
+- *
+- * Out-of-focus means that the variance change rate for a focused and a new
+- * variance is greater than a threshold.
+- *
+- * \return True if the variance threshold is crossed indicating lost focus,
+- * false otherwise
+- */
+-bool Af::afIsOutOfFocus(IPAContext &context)
+-{
+-	const uint32_t diff_var = std::abs(currentVariance_ -
+-					   context.activeState.af.maxVariance);
+-	const double var_ratio = diff_var / context.activeState.af.maxVariance;
+-
+-	LOG(IPU3Af, Debug) << "Variance change rate: "
+-			   << var_ratio
+-			   << " Current VCM step: "
+-			   << context.activeState.af.focus;
+-
+-	if (var_ratio > kMaxChange)
+-		return true;
+-	else
+-		return false;
+-}
+-
+ /**
+  * \brief Determine the max contrast image and lens position
+  * \param[in] context The IPA context
+@@ -438,17 +234,8 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
+ 	 * For coarse: y1 are used.
+ 	 * For fine: y2 results are used.
+ 	 */
+-	currentVariance_ = afEstimateVariance(y_items, !coarseCompleted_);
+-
+-	if (!context.activeState.af.stable) {
+-		afCoarseScan(context);
+-		afFineScan(context);
+-	} else {
+-		if (afIsOutOfFocus(context))
+-			afReset(context);
+-		else
+-			afIgnoreFrameReset();
+-	}
++	double variance = afEstimateVariance(y_items, !afAlgo_.coarseCompleted());
++	afAlgo_.process(context.activeState.af, variance);
+ }
+ 
+ REGISTER_IPA_ALGORITHM(Af, "Af")
+diff --git a/src/ipa/ipu3/algorithms/af.h b/src/ipa/ipu3/algorithms/af.h
+index 320b674..c10a9b5 100644
+--- a/src/ipa/ipu3/algorithms/af.h
++++ b/src/ipa/ipu3/algorithms/af.h
+@@ -13,6 +13,8 @@
+ 
+ #include <libcamera/geometry.h>
+ 
++#include "libipa/af.h"
++
+ #include "algorithm.h"
+ 
+ namespace libcamera {
+@@ -40,32 +42,9 @@ public:
+ 		     ControlList &metadata) override;
+ 
+ private:
+-	void afCoarseScan(IPAContext &context);
+-	void afFineScan(IPAContext &context);
+-	bool afScan(IPAContext &context, int min_step);
+-	void afReset(IPAContext &context);
+-	bool afNeedIgnoreFrame();
+-	void afIgnoreFrameReset();
+ 	double afEstimateVariance(std::span<const y_table_item_t> y_items, bool isY1);
+ 
+-	bool afIsOutOfFocus(IPAContext &context);
+-
+-	/* VCM step configuration. It is the current setting of the VCM step. */
+-	uint32_t focus_;
+-	/* The best VCM step. It is a local optimum VCM step during scanning. */
+-	uint32_t bestFocus_;
+-	/* Current AF statistic variance. */
+-	double currentVariance_;
+-	/* The frames are ignore before starting measuring. */
+-	uint32_t ignoreCounter_;
+-	/* It is used to determine the derivative during scanning */
+-	double previousVariance_;
+-	/* The designated maximum range of focus scanning. */
+-	uint32_t maxStep_;
+-	/* If the coarse scan completes, it is set to true. */
+-	bool coarseCompleted_;
+-	/* If the fine scan completes, it is set to true. */
+-	bool fineCompleted_;
++	AfAlgorithmIpu3 afAlgo_;
+ };
+ 
+ } /* namespace ipa::ipu3::algorithms */
+diff --git a/src/ipa/ipu3/ipa_context.cpp b/src/ipa/ipu3/ipa_context.cpp
+index 6632c6f..9f628cb 100644
+--- a/src/ipa/ipu3/ipa_context.cpp
++++ b/src/ipa/ipu3/ipa_context.cpp
+@@ -88,22 +88,13 @@ namespace libcamera::ipa::ipu3 {
+  */
+ 
+ /**
+- * \var IPAActiveState::af
+- * \brief Context for the Automatic Focus algorithm
+- *
+- * \var IPAActiveState::af.focus
+- * \brief Current position of the lens
+- *
+- * \var IPAActiveState::af.maxVariance
+- * \brief The maximum variance of the current image
+- *
+- * \var IPAActiveState::af.stable
+- * \brief It is set to true, if the best focus is found
++ * \var IPASessionConfiguration::agc
++ * \brief AGC parameters configuration of the IPA
+  */
+ 
+ /**
+- * \var IPASessionConfiguration::agc
+- * \brief AGC parameters configuration of the IPA
++ * \var IPAActiveState::af
++ * \brief Autofocus state
+  */
+ 
+ /**
+diff --git a/src/ipa/ipu3/ipa_context.h b/src/ipa/ipu3/ipa_context.h
+index fde628c..ca3a9fc 100644
+--- a/src/ipa/ipu3/ipa_context.h
++++ b/src/ipa/ipu3/ipa_context.h
+@@ -24,6 +24,7 @@
+ #include <libipa/fc_queue.h>
+ #include <libipa/gamma.h>
+ #include <libipa/lsc.h>
++#include "libipa/af.h"
+ 
+ namespace libcamera {
+ 
+@@ -44,12 +45,7 @@ struct IPASessionConfiguration {
+ };
+ 
+ struct IPAActiveState {
+-	struct {
+-		uint32_t focus;
+-		double maxVariance;
+-		bool stable;
+-	} af;
+-
++	ipa::af::ActiveState af;
+ 	agc::ActiveState agc;
+ 	ipa::awb::ActiveState awb;
+ 	ipa::ccm::ActiveState ccm;
+diff --git a/src/ipa/ipu3/ipu3.cpp b/src/ipa/ipu3/ipu3.cpp
+index 30d52cf..5998170 100644
+--- a/src/ipa/ipu3/ipu3.cpp
++++ b/src/ipa/ipu3/ipu3.cpp
+@@ -555,8 +555,7 @@ void IPAIPU3::setControls(unsigned int frame)
+ 			     frameContext.agc.exposure, frameContext.agc.gain);
+ 
+ 	ControlList lensCtrls(lensCtrls_);
+-	lensCtrls.set(V4L2_CID_FOCUS_ABSOLUTE,
+-		      static_cast<int32_t>(context_.activeState.af.focus));
++	af::prepareControls(lensCtrls, context_.activeState.af.focus);
+ 
+ 	setSensorControls.emit(frame, ctrls, lensCtrls);
+ }
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+new file mode 100644
+index 0000000..315b0b8
+--- /dev/null
++++ b/src/ipa/libipa/af.cpp
+@@ -0,0 +1,656 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2021-2026 Red Hat
++ *
++ * Autofocus algorithm
++ */
++
++#include "af.h"
++
++#include <algorithm>
++#include <cmath>
++#include <linux/v4l2-controls.h>
++#include "control_ids.h"
++
++namespace libcamera {
++
++namespace ipa {
++
++LOG_DEFINE_CATEGORY(Af)
++
++namespace af {
++
++/**
++ * \enum AfMode
++ * \brief Autofocus modes
++ *
++ * \var AfMode::None
++ * \brief Focus control is not available
++ *
++ * \var AfMode::Manual
++ * \brief Manual focus only
++ *
++ * \var AfMode::Once
++ * \brief One-time autofocus, switches to \a AfMode::Manual once focus is obtained
++ *
++ * \var AfMode::Auto
++ * \brief Continuous autofocus
++ */
++
++/**
++ * \struct ActiveState
++ * \brief Autofocus algorithm state
++ *
++ * \var ActiveState::focus
++ * \brief The focus value for the V4L2 control
++ *
++ * \var ActiveState::maxVariance
++ * \brief Maximum variance of the AF statistics
++ *
++ * \var ActiveState::stable
++ * \brief Flag determining whether focus is in a stable state
++ *
++ * \var ActiveState::mode
++ * \brief Current autofocus mode
++ *
++ * \var ActiveState::controls
++ * \brief The last seen (or default) values of the autofocus mode controls
++ */
++
++} /* namespace af */
++
++/**
++ * \class AfAlgorithmBase
++ * \brief Implementation of a common autofocus algorithm
++ *
++ * The algorithm is provided with a single variance value in
++ * \a AfAlgorithmBase::process and adjusts \a ActiveState::focus accordingly.
++ */
++
++/**
++ * Default maximum focus steps of the VCM control
++ */
++static constexpr uint32_t kMaxFocusSteps = 1023;
++
++/* Minimum focus step for searching appropriate focus */
++static constexpr uint32_t kCoarseSearchStep = 30;
++static constexpr uint32_t kFineSearchStep = 1;
++
++/* The numbers of frame to be ignored, before performing focus scan. */
++static constexpr uint32_t kIgnoreFrame = 10;
++
++/* Fine scan range 0 < kFineRange < 1 */
++static constexpr double kFineRange = 0.05;
++
++AfAlgorithmBase::AfAlgorithmBase()
++	: focus_(0), bestFocus_(0), currentVariance_(0.0), previousVariance_(0.0),
++	  coarseCompleted_(false), fineCompleted_(false)
++{
++}
++
++/**
++ * \fn AfAlgorithmBase::coarseCompleted()
++ * \brief Return whether the coarse autofocus scan is completed
++ */
++
++/**
++ * \brief AF coarse scan
++ * \param[in] state The autofocus state
++ *
++ * Find a near focused image using a coarse step. The step is determined by
++ * kCoarseSearchStep.
++ */
++void AfAlgorithmBase::afCoarseScan(af::ActiveState &state)
++{
++	if (coarseCompleted_)
++		return;
++
++	if (afNeedIgnoreFrame())
++		return;
++
++	LOG(Af, Debug) << "Coarse scan";
++
++	const uint32_t coarseStep = afCoarseStep();
++	if (afScan(state, coarseStep)) {
++		coarseCompleted_ = true;
++		state.maxVariance = 0;
++		uint32_t bestFocus = state.focus;
++		focus_ = bestFocus > coarseStep
++			? bestFocus - coarseStep
++			: 0;
++		state.focus = focus_;
++		previousVariance_ = 0;
++		maxStep_ = std::clamp(bestFocus + coarseStep,
++				      0U, initMaxStep_);
++		LOG(Af, Debug) << "Setting fine focus range to: " << focus_ << ".." << maxStep_;
++	}
++}
++
++/**
++ * \brief AF fine scan
++ * \param[in] state The autofocus state
++ *
++ * Find an optimum lens position with moving 1 step for each search.
++ */
++void AfAlgorithmBase::afFineScan(af::ActiveState &state)
++{
++	if (!coarseCompleted_)
++		return;
++
++	if (afNeedIgnoreFrame())
++		return;
++
++	LOG(Af, Debug) << "Fine scan";
++
++	if (afScan(state, afFineStep())) {
++		state.stable = true;
++		fineCompleted_ = true;
++		if (state.mode == af::AfMode::Once)
++			state.mode = af::AfMode::Manual;
++	}
++}
++
++/**
++ * \brief AF reset
++ * \param[in] state The autofocus state
++ * \param[in] force If true, reset unconditionally
++ *
++ * Reset all the parameters to start over the AF process if the camera was
++ * out-of-focus for some time.
++ */
++void AfAlgorithmBase::afReset(af::ActiveState &state, bool force)
++{
++	if (afNeedIgnoreFrame() && !force)
++		return;
++
++	LOG(Af, Debug) << "Reset";
++
++	state.maxVariance = 0;
++	state.focus = 0;
++	focus_ = 0;
++	state.stable = false;
++	ignoreCounter_ = afIgnoreFrames();
++	previousVariance_ = 0.0;
++	coarseCompleted_ = false;
++	fineCompleted_ = false;
++	maxStep_ = initMaxStep_;
++}
++
++/**
++ * \brief AF variance comparison
++ * \param[in] state The autofocus state
++ * \param[in] min_step The VCM movement step
++ *
++ * We always pick the largest variance to replace the previous one. The image
++ * with a larger variance also indicates it is a clearer image than previous
++ * one. If we find a negative derivative, we return immediately.
++ *
++ * \return True, if it finds a AF value
++ */
++bool AfAlgorithmBase::afScan(af::ActiveState &state, int min_step)
++{
++	LOG(Af, Debug) << "Scanning with variance " << currentVariance_ << " (max. " << state.maxVariance << ")";
++
++	if (focus_ > maxStep_) {
++		LOG(Af, Debug) << "Max. step reached: " << maxStep_;
++		/* If reach the max step, move lens to the position. */
++		state.focus = bestFocus_;
++		return true;
++	} else {
++		/*
++		 * Find the maximum of the variance by estimating its
++		 * derivative. If the direction changes, it means we have
++		 * passed a maximum one step before.
++		 */
++		if ((currentVariance_ - state.maxVariance) >=
++		    -(state.maxVariance * 0.1)) {
++			/*
++			 * Positive and zero derivative:
++			 * The variance is still increasing. The focus could be
++			 * increased for the next comparison. Also, the max variance
++			 * and previous focus value are updated.
++			 */
++			if (currentVariance_ > state.maxVariance) {
++				bestFocus_ = focus_;
++				state.maxVariance = currentVariance_;
++			}
++			if (focus_ + min_step > maxStep_) {
++				LOG(Af, Debug) << "Max. step reached: " << maxStep_;
++				state.focus = bestFocus_;
++				return true;
++			}
++			focus_ += min_step;
++			state.focus = focus_;
++			LOG(Af, Debug) << "Searching";
++		} else {
++			/*
++			 * Negative derivative:
++			 * The variance starts to decrease which means the maximum
++			 * variance is found. Set focus step to previous good one
++			 * then return immediately.
++			 */
++			state.focus = bestFocus_;
++			LOG(Af, Debug) << "Reverse direction, focus set to " << state.focus;
++			return true;
++		}
++	}
++
++	previousVariance_ = currentVariance_;
++	LOG(Af, Debug) << " Best step is "
++		       << bestFocus_
++		       << " next step is "
++		       << focus_;
++	return false;
++}
++
++/**
++ * \brief Determine the frame to be ignored
++ * \return Return True if the frame should be ignored, false otherwise
++ */
++bool AfAlgorithmBase::afNeedIgnoreFrame()
++{
++	if (ignoreCounter_ == 0)
++		return false;
++	else
++		ignoreCounter_--;
++	return true;
++}
++
++/**
++ * \brief Reset frame ignore counter
++ */
++void AfAlgorithmBase::afIgnoreFrameReset()
++{
++	LOG(Af, Debug) << "Ignore-counter reset";
++
++	ignoreCounter_ = afIgnoreFrames();
++}
++
++/**
++ * \brief Return maximum in-focus variance relative change
++ *
++ * \return The maximum ratio of current variance difference to the maximum
++ * variance that is considered small enough to not start refocusing; must be
++ * between 0.0 and 1.0
++ */
++double AfAlgorithmBase::afOutOfFocusTolerance() const
++{
++	return 0.1;
++}
++
++uint32_t AfAlgorithmBase::afIgnoreFrames() const
++{
++	return kIgnoreFrame;
++}
++
++uint32_t AfAlgorithmBase::afCoarseStep() const
++{
++	return kCoarseSearchStep;
++}
++
++uint32_t AfAlgorithmBase::afFineStep() const
++{
++	return kFineSearchStep;
++}
++
++/**
++ * \brief Determine out-of-focus situation
++ * \param[in] state The autofocus state
++ *
++ * Out-of-focus means that the variance change rate for a focused and a new
++ * variance is greater than a threshold.
++ *
++ * \return True if the variance threshold is crossed indicating lost focus,
++ * false otherwise
++ */
++bool AfAlgorithmBase::afIsOutOfFocus(af::ActiveState &state)
++{
++	if (state.maxVariance <= 0.0)
++		return true;
++
++	const double diff_var = std::abs(currentVariance_ -
++					 state.maxVariance);
++	const double var_ratio = diff_var / state.maxVariance;
++
++	LOG(Af, Debug) << "Variance change rate: "
++		       << var_ratio
++		       << " Current VCM step: "
++		       << state.focus
++		       << " Out of focus: "
++		       << (var_ratio > afOutOfFocusTolerance());
++
++	if (var_ratio > afOutOfFocusTolerance())
++		return true;
++	else
++		return false;
++}
++
++/**
++ * \brief Initialise focus controls
++ * \param[in] focusControls The lens controls
++ */
++int AfAlgorithmBase::init(ControlInfoMap::Map &focusControls)
++{
++	focusControls[&controls::LensPosition] = ControlInfo(0.0f, 32.0f, 1.0f);
++	focusControls[&controls::AfMode] = ControlInfo(controls::AfModeValues);
++	focusControls[&controls::AfPause] = ControlInfo(controls::AfPauseValues);
++	focusControls[&controls::AfTrigger] = ControlInfo(controls::AfTriggerValues);
++
++	return 0;
++}
++
++/**
++ * \brief Configure the algorithm and \a state
++ * \param[in] state The autofocus state
++ * \param[in] focusControls The autofocus controls
++ * \param[in] lensControls The lens controls
++ *
++ * The method just sets some initial variable values rather than performing real
++ * configuration but it is supposed to be called from IPA's `configure`.
++ */
++void AfAlgorithmBase::configure(af::ActiveState &state, ControlInfoMap::Map &focusControls, const ControlInfoMap &lensControls)
++{
++	/* Initial max focus step */
++	initMaxStep_ = kMaxFocusSteps;
++
++	/* Initial focus value */
++	state.focus = 0;
++	/* Maximum variance of the AF statistics */
++	state.maxVariance = 0;
++	/* The stable AF value flag. if it is true, the AF should be in a stable state. */
++	state.stable = false;
++	/* The default values of autofocus controls. */
++	state.controls.mode = controls::AfModeContinuous;
++	state.controls.pause = controls::AfPauseResume;
++	state.controls.trigger = controls::AfTriggerCancel;
++
++	const auto it = lensControls.find(V4L2_CID_FOCUS_ABSOLUTE);
++	if (it != lensControls.end()) {
++		const ControlInfo &focusInfo = it->second;
++		uint32_t minStep = 0;
++		if (!focusInfo.min().isNone())
++			minStep = static_cast<uint32_t>(focusInfo.min().get<int32_t>());
++		if (!focusInfo.max().isNone())
++			initMaxStep_ = static_cast<uint32_t>(focusInfo.max().get<int32_t>());
++		if (!focusInfo.def().isNone())
++			state.focus = static_cast<uint32_t>(focusInfo.def().get<int32_t>());
++		focusControls[&controls::LensPosition] =
++			ControlInfo(static_cast<float>(minStep),
++				    static_cast<float>(initMaxStep_),
++				    static_cast<float>(state.focus));
++		state.mode = af::AfMode::Auto;
++	} else {
++		state.mode = af::AfMode::None;
++	}
++
++	focus_ = state.focus;
++	bestFocus_ = state.focus;
++	previousVariance_ = 0.0;
++	coarseCompleted_ = false;
++	fineCompleted_ = false;
++	maxStep_ = initMaxStep_;
++	afIgnoreFrameReset();
++
++	LOG(Af, Debug) << "Configured focus parameters: max=" << initMaxStep_
++		       << " focus=" << state.focus;
++}
++
++/**
++ * \brief Set autofocus mode based on the current state of the controls
++ * \param[in] state The autofocus state
++ * \param[in] controls The autofocus controls
++ */
++void AfAlgorithmBase::queueRequest(af::ActiveState &state, const ControlList &controls)
++{
++	if (state.mode == af::AfMode::None)
++		return;
++
++	const auto &origMode = state.mode;
++
++	const auto &afMode = controls.get(controls::AfMode);
++	if (afMode)
++		state.controls.mode = afMode.value();
++	const auto &afPause = controls.get(controls::AfPause);
++	if (afPause)
++		state.controls.pause = afPause.value();
++	const auto &afTrigger = controls.get(controls::AfTrigger);
++	if (afTrigger)
++		state.controls.trigger = afTrigger.value();
++	switch (state.controls.mode) {
++	case controls::AfModeManual:
++		state.mode = af::AfMode::Manual;
++		break;
++	case controls::AfModeContinuous:
++		switch (state.controls.pause) {
++		case controls::AfPauseImmediate:
++			state.mode = af::AfMode::Manual;
++			break;
++		case controls::AfPauseResume:
++			/**
++			 * \todo This can reset the focus currently. It should continue from
++			 * the current focus point instead. Starting from the current point
++			 * rather than resetting is generally desirable.
++			 */
++			state.mode = af::AfMode::Auto;
++			break;
++		case controls::AfPauseDeferred:
++			state.mode = af::AfMode::Once;
++			break;
++		default:
++			LOG(Af, Warning) << "Unexpected AfPause value " << afPause.value();
++		}
++		break;
++	case controls::AfModeAuto:
++		switch (state.controls.trigger) {
++		case controls::AfTriggerStart:
++			state.mode = af::AfMode::Once;
++			break;
++		case controls::AfTriggerCancel:
++			state.mode = af::AfMode::Manual;
++			break;
++		default:
++			LOG(Af, Warning) << "Unexpected AfTrigger value " << afTrigger.value();
++		}
++		break;
++	default:
++		LOG(Af, Warning) << "Unexpected AfMode value " << afMode.value();
++	}
++
++	if (state.mode == af::AfMode::Manual) {
++		const auto &lensPosition = controls.get(controls::LensPosition);
++		if (lensPosition)
++			state.focus = focus_ = lensPosition.value();
++	} else if (origMode == af::AfMode::Manual) {
++		afReset(state, true);
++	}
++}
++
++/**
++ * \brief Determine the max contrast image and lens position
++ * \param[in] state The autofocus state
++ * \param[in] variance The variance of autofocus statistics
++ *
++ * Ideally, a clear image also has a relatively higher contrast. So, every
++ * image for each focus step should be tested to find an optimal focus step.
++ *
++ * The Hill Climbing Algorithm[1] is used to find the maximum variance of the AF
++ * statistics. The focus step is increased then the variance of the AF
++ * statistics are estimated. If it finds the negative derivative we have just
++ * passed the peak, and we infer that the best focus is found.
++ *
++ * [1] Hill Climbing Algorithm, https://en.wikipedia.org/wiki/Hill_climbing
++ */
++void AfAlgorithmBase::process(af::ActiveState &state, double variance)
++{
++	LOG(Af, Debug) << "Af mode: " << static_cast<unsigned int>(state.mode);
++
++	/* \todo Report metadata. */
++
++	if (state.mode == af::AfMode::None || state.mode == af::AfMode::Manual)
++		return;
++
++	currentVariance_ = variance;
++
++	if (!state.stable) {
++		if (!coarseCompleted_)
++			afCoarseScan(state);
++		else
++			afFineScan(state);
++	} else {
++		if (afIsOutOfFocus(state))
++			afReset(state);
++		else
++			afIgnoreFrameReset();
++	}
++}
++
++/**
++ * \var AfAlgorithmBase::focus_
++ * \brief VCM step configuration. It is the current setting of the VCM step
++ */
++
++/**
++ * \var AfAlgorithmBase::bestFocus_
++ * \brief The best VCM step. It is a local optimum VCM step during scanning
++ */
++
++/**
++ * \var AfAlgorithmBase::currentVariance_
++ * \brief Current AF statistic variance
++ */
++
++/**
++ * \var AfAlgorithmBase::ignoreCounter_
++ * \brief The frames are ignore before starting measuring
++ */
++
++/**
++ * \var AfAlgorithmBase::previousVariance_
++ * \brief It is used to determine the derivative during scanning
++ */
++
++/**
++ * \var AfAlgorithmBase::maxStep_
++ * \brief The designated maximum range of focus scanning
++ */
++
++/**
++ * \var AfAlgorithmBase::initMaxStep_
++ * \brief Initial value of maxStep_
++ */
++
++/**
++ * \var AfAlgorithmBase::coarseCompleted_
++ * \brief If the coarse scan completes, it is set to true
++ */
++
++/**
++ * \var AfAlgorithmBase::fineCompleted_
++ * \brief If the fine scan completes, it is set to true
++ */
++
++/**
++ * \class AfAlgorithmIpu3
++ * \brief The original autofocus logic implementation from ipu3 IPA
++ */
++
++bool AfAlgorithmIpu3::afScan(af::ActiveState &state, int min_step)
++{
++	LOG(Af, Debug) << "Scanning with variance " << currentVariance_ << " (max. " << state.maxVariance << ")";
++
++	if (focus_ > maxStep_) {
++		LOG(Af, Debug) << "Max. step reached: " << maxStep_;
++		/* If reach the max step, move lens to the position. */
++		state.focus = bestFocus_;
++		return true;
++	} else {
++		/*
++		 * Find the maximum of the variance by estimating its
++		 * derivative. If the direction changes, it means we have
++		 * passed a maximum one step before.
++		 */
++		if ((currentVariance_ - state.maxVariance) >=
++		    -(state.maxVariance * 0.1)) {
++			/*
++			 * Positive and zero derivative:
++			 * The variance is still increasing. The focus could be
++			 * increased for the next comparison. Also, the max variance
++			 * and previous focus value are updated.
++			 */
++			bestFocus_ = focus_;
++			focus_ += min_step;
++			state.focus = focus_;
++			state.maxVariance = currentVariance_;
++			LOG(Af, Debug) << "Searching";
++		} else {
++			/*
++			 * Negative derivative:
++			 * The variance starts to decrease which means the maximum
++			 * variance is found. Set focus step to previous good one
++			 * then return immediately.
++			 */
++			state.focus = bestFocus_;
++			LOG(Af, Debug) << "Reverse direction, focus set to " << state.focus;
++			return true;
++		}
++	}
++
++	previousVariance_ = currentVariance_;
++	LOG(Af, Debug) << " Best step is "
++		       << bestFocus_
++		       << " next step is "
++		       << focus_;
++	return false;
++}
++
++void AfAlgorithmIpu3::afCoarseScan(af::ActiveState &state)
++{
++	if (coarseCompleted_)
++		return;
++
++	if (afNeedIgnoreFrame())
++		return;
++
++	LOG(Af, Debug) << "Coarse scan";
++
++	if (afScan(state, kCoarseSearchStep)) {
++		coarseCompleted_ = true;
++		state.maxVariance = 0;
++		focus_ = state.focus -
++			 (state.focus * kFineRange);
++		state.focus = focus_;
++		previousVariance_ = 0;
++		maxStep_ = std::clamp(focus_ + static_cast<uint32_t>((focus_ * kFineRange)),
++				      0U, kMaxFocusSteps);
++		LOG(Af, Debug) << "Setting fine focus range to: " << focus_ << ".." << maxStep_;
++	}
++}
++
++double AfAlgorithmIpu3::afOutOfFocusTolerance() const
++{
++	return 0.5;
++}
++
++double AfAlgorithm::afOutOfFocusTolerance() const
++{
++	return 0.15;
++}
++
++uint32_t AfAlgorithm::afIgnoreFrames() const
++{
++	return 1;
++}
++
++uint32_t AfAlgorithm::afCoarseStep() const
++{
++	return 64;
++}
++
++uint32_t AfAlgorithm::afFineStep() const
++{
++	return 16;
++}
++
++} /* namespace ipa */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+new file mode 100644
+index 0000000..5ca5d64
+--- /dev/null
++++ b/src/ipa/libipa/af.h
+@@ -0,0 +1,105 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2021-2026 Red Hat
++ *
++ * Autofocus algorithm
++ */
++
++#pragma once
++
++#include <linux/v4l2-controls.h>
++
++#include <libcamera/base/log.h>
++
++#include <libcamera/control_ids.h>
++#include <libcamera/controls.h>
++
++namespace libcamera {
++
++namespace ipa {
++
++LOG_DECLARE_CATEGORY(Af)
++
++namespace af {
++
++enum class AfMode {
++	None = 0,
++	Manual = 1,
++	Once = 2,
++	Auto = 3,
++};
++
++struct ActiveState {
++	uint32_t focus;
++	double maxVariance;
++	bool stable;
++	AfMode mode;
++	struct {
++		int mode;
++		int pause;
++		int trigger;
++	} controls;
++};
++
++inline void prepareControls(ControlList &controls, int32_t focus)
++{
++	controls.set(V4L2_CID_FOCUS_ABSOLUTE, focus);
++}
++
++} /* namespace af */
++
++class AfAlgorithmBase
++{
++public:
++	int init(ControlInfoMap::Map &focusControls);
++	void configure(af::ActiveState &state, ControlInfoMap::Map &focusControls, const ControlInfoMap &lensControls);
++	void queueRequest(af::ActiveState &state, const ControlList &controls);
++	void process(af::ActiveState &state, double variance);
++	bool coarseCompleted() { return coarseCompleted_; }
++
++protected:
++	AfAlgorithmBase();
++	virtual ~AfAlgorithmBase() = default;
++
++	virtual void afCoarseScan(af::ActiveState &af);
++	void afFineScan(af::ActiveState &af);
++	virtual bool afScan(af::ActiveState &af, int min_step);
++	void afReset(af::ActiveState &af, bool force = false);
++	bool afNeedIgnoreFrame();
++	void afIgnoreFrameReset();
++
++	virtual double afOutOfFocusTolerance() const;
++	virtual uint32_t afIgnoreFrames() const;
++	virtual uint32_t afCoarseStep() const;
++	virtual uint32_t afFineStep() const;
++	bool afIsOutOfFocus(af::ActiveState &af);
++
++	uint32_t focus_;
++	uint32_t bestFocus_;
++	double currentVariance_;
++	uint32_t ignoreCounter_;
++	double previousVariance_;
++	uint32_t maxStep_;
++	uint32_t initMaxStep_;
++	bool coarseCompleted_;
++	bool fineCompleted_;
++};
++
++class AfAlgorithmIpu3 : public AfAlgorithmBase
++{
++	void afCoarseScan(af::ActiveState &af) override;
++	bool afScan(af::ActiveState &af, int min_step) override;
++	double afOutOfFocusTolerance() const override;
++};
++
++class AfAlgorithm : public AfAlgorithmBase
++{
++	double afOutOfFocusTolerance() const override;
++	uint32_t afIgnoreFrames() const override;
++	uint32_t afCoarseStep() const override;
++	uint32_t afFineStep() const override;
++};
++
++} /* namespace ipa */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/libipa/meson.build b/src/ipa/libipa/meson.build
+index a38d5d5..b80c3b0 100644
+--- a/src/ipa/libipa/meson.build
++++ b/src/ipa/libipa/meson.build
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: CC0-1.0
+ 
+ libipa_headers = files([
++    'af.h',
+     'agc.h',
+     'agc_mean_luminance.h',
+     'agc_msv.h',
+@@ -30,6 +31,7 @@ libipa_headers = files([
+ ])
+ 
+ libipa_sources = files([
++    'af.cpp',
+     'agc.cpp',
+     'agc_mean_luminance.cpp',
+     'agc_msv.cpp',
+diff --git a/src/ipa/softisp/algorithms/af.cpp b/src/ipa/softisp/algorithms/af.cpp
+new file mode 100644
+index 0000000..c30d9c6
+--- /dev/null
++++ b/src/ipa/softisp/algorithms/af.cpp
+@@ -0,0 +1,70 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2026 Red Hat Inc.
++ *
++ * Autofocus
++ */
++
++#include "af.h"
++
++#include <algorithm>
++
++#include <libcamera/base/log.h>
++
++#include <libcamera/control_ids.h>
++
++#include "libcamera/internal/software_isp/swisp_stats.h"
++
++namespace libcamera {
++
++namespace ipa::softisp::algorithms {
++
++LOG_DEFINE_CATEGORY(IPASoftIspAf)
++
++int Af::init(IPAContext &context, [[maybe_unused]] const ValueNode &tuningData)
++{
++	/* Informs that lens controls can get focus data */
++	context.afEnabled = true;
++
++	return afAlgo_.init(context.ctrlMap);
++}
++
++int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
++{
++	afAlgo_.configure(context.activeState.af, context.ctrlMap, configInfo.lensControls);
++
++	return 0;
++}
++
++void Af::queueRequest(IPAContext &context,
++		      [[maybe_unused]] const uint32_t frame,
++		      [[maybe_unused]] IPAFrameContext &frameContext,
++		      const ControlList &controls)
++{
++	afAlgo_.queueRequest(context.activeState.af, controls);
++}
++
++void Af::process(IPAContext &context,
++		 [[maybe_unused]] const uint32_t frame,
++		 [[maybe_unused]] IPAFrameContext &frameContext,
++		 const SwIspStats *stats,
++		 [[maybe_unused]] ControlList &metadata)
++{
++	if (!stats->valid)
++		return;
++
++	const double meanG = stats->numPixels_ > 0
++		? static_cast<double>(stats->sum_.g()) / stats->numPixels_
++		: 1.0;
++	const double norm = std::max(meanG, 1.0);
++	const double variance = stats->variance / (norm * norm);
++	LOG(IPASoftIspAf, Debug) << "Focus stats: " << variance
++				 << " (raw=" << stats->variance << ", meanG=" << meanG << ")";
++	afAlgo_.process(context.activeState.af, variance);
++}
++
++REGISTER_IPA_ALGORITHM(Af, "Af")
++
++} /* namespace ipa::softisp::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/softisp/algorithms/af.h b/src/ipa/softisp/algorithms/af.h
+new file mode 100644
+index 0000000..ecf85a1
+--- /dev/null
++++ b/src/ipa/softisp/algorithms/af.h
+@@ -0,0 +1,43 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2026 Red Hat Inc.
++ *
++ * Autofocus
++ */
++
++#pragma once
++
++#include "libipa/af.h"
++
++#include "algorithm.h"
++#include "ipa_context.h"
++
++namespace libcamera {
++
++namespace ipa::softisp::algorithms {
++
++class Af : public Algorithm
++{
++public:
++	Af() = default;
++	~Af() = default;
++
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++	int configure(IPAContext &context,
++		      const IPAConfigInfo &configInfo) override;
++	void queueRequest(IPAContext &context,
++			  const uint32_t frame,
++			  IPAFrameContext &frameContext,
++			  const ControlList &controls) override;
++	void process(IPAContext &context, const uint32_t frame,
++		     IPAFrameContext &frameContext,
++		     const SwIspStats *stats,
++		     ControlList &metadata) override;
++
++private:
++	AfAlgorithm afAlgo_;
++};
++
++} /* namespace ipa::softisp::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/softisp/algorithms/meson.build b/src/ipa/softisp/algorithms/meson.build
+index d98f4b1..7d10771 100644
+--- a/src/ipa/softisp/algorithms/meson.build
++++ b/src/ipa/softisp/algorithms/meson.build
+@@ -2,6 +2,7 @@
+ 
+ softisp_ipa_algorithms = files([
+     'adjust.cpp',
++    'af.cpp',
+     'awb.cpp',
+     'agc.cpp',
+     'blc.cpp',
+diff --git a/src/ipa/softisp/data/uncalibrated.yaml b/src/ipa/softisp/data/uncalibrated.yaml
+index fc90ca5..b20ef2d 100644
+--- a/src/ipa/softisp/data/uncalibrated.yaml
++++ b/src/ipa/softisp/data/uncalibrated.yaml
+@@ -4,6 +4,7 @@
+ version: 1
+ algorithms:
+   - BlackLevel:
++  - Af:
+   - Awb:
+   # Color correction matrices can be defined here. The CCM algorithm
+   # has a significant performance impact, and should only be enabled
+diff --git a/src/ipa/softisp/ipa_context.h b/src/ipa/softisp/ipa_context.h
+index 1c5db17..73b145c 100644
+--- a/src/ipa/softisp/ipa_context.h
++++ b/src/ipa/softisp/ipa_context.h
+@@ -7,7 +7,6 @@
+ 
+ #pragma once
+ 
+-#include <array>
+ #include <memory>
+ #include <optional>
+ #include <stdint.h>
+@@ -15,13 +14,13 @@
+ #include <libcamera/controls.h>
+ 
+ #include "libcamera/internal/matrix.h"
+-#include "libcamera/internal/vector.h"
+ 
+ #include <libipa/agc.h>
+ #include <libipa/awb.h>
+ #include <libipa/camera_sensor_helper.h>
+ #include <libipa/ccm.h>
+ #include <libipa/fc_queue.h>
++#include "libipa/af.h"
+ #include "libipa/lsc.h"
+ 
+ #include "core_ipa_interface.h"
+@@ -41,6 +40,7 @@ struct IPAActiveState {
+ 	ipa::awb::ActiveState awb;
+ 	ipa::ccm::ActiveState ccm;
+ 	ipa::agc::ActiveState agc;
++	ipa::af::ActiveState af;
+ 
+ 	struct {
+ 		uint8_t level;
+@@ -84,12 +84,14 @@ struct IPAContext {
+ 
+ 	IPACameraSensorInfo sensorInfo;
+ 	ControlInfoMap sensorControls;
++	ControlInfoMap lensControls;
+ 	std::unique_ptr<CameraSensorHelper> camHelper;
+ 	IPASessionConfiguration configuration;
+ 	IPAActiveState activeState;
+ 	FCQueue<IPAFrameContext> frameContexts;
+ 	ControlInfoMap::Map ctrlMap;
+ 	bool ccmEnabled = false;
++	bool afEnabled = false;
+ 	bool lscEnabled = false;
+ 	ipa::lsc::ActiveState lsc;
+ };
+diff --git a/src/ipa/softisp/softisp.cpp b/src/ipa/softisp/softisp.cpp
+index a166176..f8904b0 100644
+--- a/src/ipa/softisp/softisp.cpp
++++ b/src/ipa/softisp/softisp.cpp
+@@ -27,6 +27,7 @@
+ #include "libcamera/internal/yaml_parser.h"
+ 
+ #include "algorithms/adjust.h"
++#include "libipa/af.h"
+ #include "libipa/agc.h"
+ #include "libipa/camera_sensor_helper.h"
+ 
+@@ -210,6 +211,7 @@ int IPASoftIsp::init(const IPASettings &settings,
+ int IPASoftIsp::configure(const IPAConfigInfo &configInfo, ControlInfoMap *ipaControls)
+ {
+ 	context_.sensorControls = configInfo.sensorControls;
++	context_.lensControls = configInfo.lensControls;
+ 
+ 	/* Clear the IPA context before the streaming session. */
+ 	context_.configuration = {};
+@@ -274,7 +276,10 @@ void IPASoftIsp::processStats(const uint32_t frame,
+ 	ControlList ctrls(context_.sensorControls);
+ 	agc::prepareControls(ctrls, context_.camHelper.get(),
+ 			     frameContext.agc.exposure, frameContext.agc.gain);
+-	setSensorControls.emit(ctrls);
++	ControlList lensCtrls(context_.lensControls);
++	if (context_.afEnabled && context_.activeState.af.mode != af::AfMode::None)
++		af::prepareControls(lensCtrls, context_.activeState.af.focus);
++	setSensorControls.emit(ctrls, lensCtrls);
+ }
+ 
+ std::string IPASoftIsp::logPrefix() const
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 69c6990..402d23e 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -34,6 +34,7 @@
+ #include <libcamera/stream.h>
+ 
+ #include "libcamera/internal/camera.h"
++#include "libcamera/internal/camera_lens.h"
+ #include "libcamera/internal/camera_manager.h"
+ #include "libcamera/internal/camera_sensor.h"
+ #include "libcamera/internal/camera_sensor_properties.h"
+@@ -375,7 +376,7 @@ private:
+ 
+ 	void ispStatsReady(uint32_t frame, uint32_t bufferId);
+ 	void metadataReady(uint32_t frame, const ControlList &metadata);
+-	void setSensorControls(const ControlList &sensorControls);
++	void setSensorControls(const ControlList &sensorControls, const ControlList &lensControls);
+ };
+ 
+ class SimpleCameraConfiguration : public CameraConfiguration
+@@ -1047,7 +1048,7 @@ void SimpleCameraData::metadataReady(uint32_t frame, const ControlList &metadata
+ 	tryCompleteRequest(info->request);
+ }
+ 
+-void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
++void SimpleCameraData::setSensorControls(const ControlList &sensorControls, const ControlList &lensControls)
+ {
+ 	delayedCtrls_->push(sensorControls);
+ 	/*
+@@ -1062,6 +1063,12 @@ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+ 		ControlList ctrls(sensorControls);
+ 		sensor_->setControls(&ctrls);
+ 	}
++
++	CameraLens *lens = sensor_->focusLens();
++	if (lens && lensControls.contains(V4L2_CID_FOCUS_ABSOLUTE)) {
++		ControlValue const &focusValue = lensControls.get(V4L2_CID_FOCUS_ABSOLUTE);
++		lens->setFocusPosition(focusValue.get<int32_t>());
++	}
+ }
+ 
+ /* Retrieve all source pads connected to a sink pad through active routes. */
+@@ -1653,6 +1660,8 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ 	} else {
+ 		ipa::softisp::IPAConfigInfo configInfo;
+ 		configInfo.sensorControls = data->sensor_->controls();
++		if (data->sensor_->focusLens())
++			configInfo.lensControls = data->sensor_->focusLens()->controls();
+ 		return data->swIsp_->configure(inputCfg, outputCfgs, configInfo, &data->controlInfo_);
+ 	}
+ }
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index df0d9c9..8013e92 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -661,9 +661,7 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
+ 	metadata.planes()[0].bytesused = output->planes()[0].length;
+ 
+ 	/* Calculate stats for the whole frame */
+-	if (frame % SwStatsCpu::kStatPerNumFrames) {
+-		stats_->finishFrame(frame, 0);
+-	} else {
++	if (stats_->updating(frame)) {
+ 		if (!inMapped) {
+ 			/*
+ 			 * The buffer was directly imported into EGL and thus
+@@ -675,6 +673,8 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
+ 			inMapped.emplace(input, MappedFrameBuffer::MapFlag::Read);
+ 		}
+ 		stats_->processFrame(frame, 0, inMapped.value());
++	} else {
++		stats_->finishFrame(frame, 0);
+ 	}
+ 	inDmaSyncer.reset();
+ 
+diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
+index 71b95a1..913a560 100644
+--- a/src/libcamera/software_isp/software_isp.cpp
++++ b/src/libcamera/software_isp/software_isp.cpp
+@@ -456,9 +456,9 @@ void SoftwareIsp::saveIspParams([[maybe_unused]] uint32_t frame)
+ 	debayerParams_ = *sharedParams_;
+ }
+ 
+-void SoftwareIsp::setSensorCtrls(const ControlList &sensorControls)
++void SoftwareIsp::setSensorCtrls(const ControlList &sensorControls, const ControlList &lensControls)
+ {
+-	setSensorControls.emit(sensorControls);
++	setSensorControls.emit(sensorControls, lensControls);
+ }
+ 
+ void SoftwareIsp::statsReady(uint32_t frame, uint32_t bufferId)
+diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
+index 5918024..dd9bb49 100644
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -11,6 +11,8 @@
+ 
+ #include "libcamera/internal/software_isp/swstats_cpu.h"
+ 
++#include <vector>
++
+ #include <libcamera/base/log.h>
+ 
+ #include <libcamera/stream.h>
+@@ -183,31 +185,53 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
+ #define SWSTATS_START_LINE_STATS(pixel_t) \
+ 	pixel_t r, g, g2, b;              \
+ 	uint64_t yVal;                    \
++	int afPrevY = 0;                  \
++	unsigned int n = 0;               \
+                                           \
+ 	uint64_t sumR = 0;                \
+ 	uint64_t sumG = 0;                \
+ 	uint64_t sumB = 0;                \
+ 	uint64_t nSamples = 0;
+ 
+-#define SWSTATS_ACCUMULATE_LINE_STATS(div)      \
+-	if (r < kSaturationThreshold * (div) && \
+-	    g < kSaturationThreshold * (div) && \
+-	    b < kSaturationThreshold * (div)) { \
+-		sumR += r;                      \
+-		sumG += g;                      \
+-		sumB += b;                      \
+-		nSamples++;                     \
+-	}                                       \
+-                                                \
+-	yVal = r * kRedYMul;                    \
+-	yVal += g * kGreenYMul;                 \
+-	yVal += b * kBlueYMul;                  \
+-	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++;
+-
+-#define SWSTATS_FINISH_LINE_STATS() \
+-	stats.sum_.r() += sumR;     \
+-	stats.sum_.g() += sumG;     \
+-	stats.sum_.b() += sumB;     \
++#define SWSTATS_ACCUMULATE_LINE_STATS(div)                                                      \
++	if (r < kSaturationThreshold * (div) &&                                                 \
++	    g < kSaturationThreshold * (div) &&                                                 \
++	    b < kSaturationThreshold * (div)) {                                                 \
++		sumR += r;                                                                      \
++		sumG += g;                                                                      \
++		sumB += b;                                                                      \
++		nSamples++;                                                                     \
++	}                                                                                       \
++                                                                                                \
++	yVal = r * kRedYMul;                                                                    \
++	yVal += g * kGreenYMul;                                                                 \
++	yVal += b * kBlueYMul;                                                                  \
++	{                                                                                       \
++		uint64_t y8 = yVal / (256 * (div));                                             \
++		if (y8 > 255)                                                                   \
++			y8 = 255;                                                               \
++		stats.yHistogram[(y8 * SwIspStats::kYHistogramSize) / 256]++;                   \
++		if (afPrevLine_) {                                                              \
++			int yInt = static_cast<int>(y8);                                        \
++			if (afHasPrevRow_ && n >= afCols_ / 4 && n < (afCols_ * 3) / 4) {       \
++				if (n > afCols_ / 4) {                                          \
++					int gx = yInt - afPrevY;                                \
++					int gy = yInt - afPrevLine_[n];                         \
++					stats.variance += static_cast<double>(gx * gx + gy * gy); \
++				}                                                               \
++				afPrevY = yInt;                                                 \
++			}                                                                       \
++			afPrevLine_[n] = yInt;                                                  \
++		}                                                                               \
++	}                                                                                       \
++	n++;
++
++#define SWSTATS_FINISH_LINE_STATS()          \
++	if (afPrevLine_ && !afHasPrevRow_)   \
++		afCols_ = n;                 \
++	stats.sum_.r() += sumR;              \
++	stats.sum_.g() += sumG;              \
++	stats.sum_.b() += sumB;              \
+ 	stats.numPixels_ += nSamples;
+ 
+ void SwStatsCpu::statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats)
+@@ -427,7 +451,7 @@ void SwStatsCpu::statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats)
+  */
+ void SwStatsCpu::startFrame(uint32_t frame)
+ {
+-	if (frame % kStatPerNumFrames)
++	if (!updating(frame))
+ 		return;
+ 
+ 	if (window_.width == 0)
+@@ -436,6 +460,7 @@ void SwStatsCpu::startFrame(uint32_t frame)
+ 	for (auto &s : stats_) {
+ 		s.sum_ = RGB<uint64_t>({ 0, 0, 0 });
+ 		s.numPixels_ = 0;
++		s.variance = 0.0;
+ 		s.yHistogram.fill(0);
+ 	}
+ }
+@@ -449,15 +474,17 @@ void SwStatsCpu::startFrame(uint32_t frame)
+  */
+ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
+ {
+-	bool valid = frame % kStatPerNumFrames == 0;
++	bool valid = updating(frame);
+ 
+ 	if (valid) {
+ 		sharedStats_->sum_ = RGB<uint64_t>({ 0, 0, 0 });
+ 		sharedStats_->numPixels_ = 0;
++		sharedStats_->variance = 0.0;
+ 		sharedStats_->yHistogram.fill(0);
+ 		for (const auto &s : stats_) {
+ 			sharedStats_->sum_ += s.sum_;
+ 			sharedStats_->numPixels_ += s.numPixels_;
++			sharedStats_->variance += s.variance;
+ 			for (unsigned int j = 0; j < SwIspStats::kYHistogramSize; j++)
+ 				sharedStats_->yHistogram[j] += s.yHistogram[j];
+ 		}
+@@ -635,6 +662,10 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+ {
+ 	const uint8_t *src = in.planes()[0].data();
+ 	const uint8_t *linePointers[3];
++	std::vector<int> afLineBuf(window_.width + 4, 0);
++	afPrevLine_ = nullptr;
++	afHasPrevRow_ = false;
++	afCols_ = 0;
+ 
+ 	/* Adjust src for starting at window_.y */
+ 	src += window_.y * stride_;
+@@ -645,12 +676,21 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+ 			continue;
+ 		}
+ 
++		bool inCenter = (y >= window_.height / 4 && y < (window_.height * 3) / 4);
++		afPrevLine_ = inCenter ? afLineBuf.data() : nullptr;
++
+ 		/* linePointers[0] is not used by any stats0_ functions */
+ 		linePointers[1] = src;
+ 		linePointers[2] = src + stride_;
+ 		(this->*stats0_)(linePointers, stats_[0]);
+ 		src += stride_ * 2;
++
++		if (inCenter)
++			afHasPrevRow_ = true;
+ 	}
++
++	afPrevLine_ = nullptr;
++	afHasPrevRow_ = false;
+ }
+ 
+ void SwStatsCpu::processQuadBayerFrame(MappedFrameBuffer &in)
+@@ -676,7 +716,7 @@ void SwStatsCpu::processQuadBayerFrame(MappedFrameBuffer &in)
+  */
+ void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input)
+ {
+-	if (frame % kStatPerNumFrames) {
++	if (!updating(frame)) {
+ 		finishFrame(frame, bufferId);
+ 		return;
+ 	}
+@@ -688,4 +728,14 @@ void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuff
+ 	bench_.finishFrame();
+ }
+ 
++/**
++ * \brief Determine whether stats update is required for the given frame
++ * \param[in] frame The frame number
++ * \return Whether the stats are updated for the given frame
++ */
++bool SwStatsCpu::updating(uint32_t frame)
++{
++	return frame % kStatPerNumFrames == 0;
++}
++
+ } /* namespace libcamera */
