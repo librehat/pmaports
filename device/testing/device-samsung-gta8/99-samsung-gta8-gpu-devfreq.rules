@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="devfreq", KERNEL=="60000000.gpu", ATTR{polling_interval}="20"

@@ -3,7 +3,7 @@ maintainer="Simeon Huang <hzwhuang@gmail.com>"
 pkgname=device-samsung-gta8
 pkgdesc="Samsung Galaxy Tab A8 10.5 (2021)"
 pkgver=1
-pkgrel=17
+pkgrel=18
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -15,6 +15,7 @@ depends="
 	linux-samsung-gta8
 	mesa-dri-gallium
 	postmarketos-base
+	util-linux-misc
 "
 makedepends="devicepkg-dev"
 subpackages="$pkgname-kwin $pkgname-plasma-mobile:plasma_mobile $pkgname-systemd"
@@ -27,6 +28,8 @@ source="
 	sprd-bt-attach.c
 	sprd-bt.service
 	80-device-samsung-gta8.preset
+	20-gta8-uclamp.conf
+	99-samsung-gta8-gpu-devfreq.rules
 	ucm-samsung-gta8.conf
 	ucm-HiFi.conf
 "
@@ -48,6 +51,10 @@ package() {
 		"$pkgdir/usr/lib/systemd/system/sprd-bt.service"
 	install -Dm644 "$srcdir/80-device-samsung-gta8.preset" \
 		"$pkgdir/usr/lib/systemd/system-preset/80-device-samsung-gta8.preset"
+	install -Dm644 "$srcdir/20-gta8-uclamp.conf" \
+		"$pkgdir/usr/lib/systemd/system/user@.service.d/20-gta8-uclamp.conf"
+	install -Dm644 "$srcdir/99-samsung-gta8-gpu-devfreq.rules" \
+		"$pkgdir/usr/lib/udev/rules.d/99-samsung-gta8-gpu-devfreq.rules"
 	install -Dm644 "$srcdir/ucm-samsung-gta8.conf" \
 		"$pkgdir/usr/share/alsa/ucm2/Unisoc/ums512/samsung-gta8/samsung-gta8.conf"
 	install -Dm644 "$srcdir/ucm-HiFi.conf" \
@@ -72,14 +79,16 @@ plasma_mobile() {
 }
 
 sha512sums="
-9806e1e6e40f2c0874c99e1e1c1da275957d69796949e03906746361c6baf2adfae9cfbc47a43be14b839b6b5eb42776c8db58ad3c033bf502d41fe25bb5e1d0  deviceinfo
-7fe86fcf0cc6c9b4553f9605677c2a16b8415f5f6bd00638f46e4b9d793a3ae78c7de047a19493760b3677a7786ee657f0c7ef88a2a6dfd19f0fc5d3f35d78ce  kernel-cmdline.conf
+c10a59de8fd7f9b0e4db07dff0ee6876e92ff9f1e23e0b450c3d6b8e8909b5f8fbfea52d9bbada4251d79fe6ab6b80a2b7c8f366acc86d03f59d0805d4dbd06f  deviceinfo
+3a6bfe8260780a24efb53e067d1d8303d22a5d8163aae6b003791d25341117200285be4c8e62a36627e59409a34e9404749a08a9576807c043f8f0f0bdd7ea09  kernel-cmdline.conf
 4208224c2c2b362212333fc16292de99f92920e4f2626547b5048c23ec2282bf5eaab5a68db5b5a82e48dcb587c70e89b2bcc5bf7f9dee34153910e72e0c25e4  postprocess-bootimg.sh
 94f4bd984d0c91e3ba81465ff3252f0a4b87d52bd9c5667d0c2da209325f20088817f82811cd7e89f6fb12728cccfac4d32ad588c65f379aace99413bcac44c1  kwinoutputconfig.json
 94cc54d3a6bd3937f6215e5f8de77b7ddb2b961041b98e733dfc58c5abbe7760bf6c8831b67b91391323399290dab3eec4b5d6033013349a655e93bab68a43d9  org.kde.plasma.mobile.homescreen.folio.js
 f4acefed0ba302d2c4de5fdbe8dd113fe9239ae7434cdc97e76282e668249274da102b9309f4c7b0ef518e66d7b65a0885640f0788b5d4a56afe04ccbe0aef9b  sprd-bt-attach.c
 43100b8c33f9e468c1d63ac7b832bc308d901d7764699a7a7ccb0427fc1952bcb5451a198aa05193572636793f293242a309336fa6fc1a7b63e9f051f8cce90f  sprd-bt.service
 9864a878011fdfb837d38c50b0d1b8d67c231eb097dd06c78f97d5978e040615a1efddbf237d35b5179a438b9a88b3f71762de27ad4b6775e3e83018b0f1aab6  80-device-samsung-gta8.preset
+3f406b64a5781ec0e2856d3661b943fbec190c43ceb5fac6c020e092c6e4b5d61745ce2d8cbf97a6947afd2834130f77254aeb76d8997b3a1cf295f1a045ac35  20-gta8-uclamp.conf
+d136b8d715593c63510c01ce3cdd7eb5102afaafe7a9f36c12ba5bfe406f266b4c1cce788c2f5b124da06c9edfbbb5de5a1a5092a77faf04bdd61633e8500701  99-samsung-gta8-gpu-devfreq.rules
 6ec67ba25e01fc9c28cf5cf458533b87b6efb12508f0b26ace151dbd36fc3c3a81dec046ce2145bcb3720ffd493c073f81d167c9a3ade43f5af73c8634828b09  ucm-samsung-gta8.conf
 0707700d7e2fbdb790c8ad94b64e64876abd1ea4f85ab6815c1784611b756fd7e0daf7a3989e7fa3a99afef20fcaf5be2359484087e686390ba771e51aa127d3  ucm-HiFi.conf
 "
