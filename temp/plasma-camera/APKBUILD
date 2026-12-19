@@ -40,7 +40,8 @@ source="https://download.kde.org/stable/release-service/$_pkgver/src/plasma-came
 	0002-Counter-rotate-viewfinder-for-screen-orientation.patch
 	"
 builddir="$srcdir/$pkgname-$_pkgver"
-options="!check"
+# !pmb:crossdirect: KF6Kirigami requires OpenMP, which gcc-aarch64 builds without (--disable-libgomp)
+options="!check !pmb:crossdirect"
 
 build() {
 	cmake -B build -G Ninja \
