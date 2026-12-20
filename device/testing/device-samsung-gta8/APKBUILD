@@ -3,7 +3,7 @@ maintainer="Simeon Huang <hzwhuang@gmail.com>"
 pkgname=device-samsung-gta8
 pkgdesc="Samsung Galaxy Tab A8 10.5 (2021)"
 pkgver=1
-pkgrel=18
+pkgrel=19
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -15,7 +15,6 @@ depends="
 	linux-samsung-gta8
 	mesa-dri-gallium
 	postmarketos-base
-	util-linux-misc
 "
 makedepends="devicepkg-dev"
 subpackages="$pkgname-kwin $pkgname-plasma-mobile:plasma_mobile $pkgname-systemd"
@@ -28,8 +27,8 @@ source="
 	sprd-bt-attach.c
 	sprd-bt.service
 	80-device-samsung-gta8.preset
-	20-gta8-uclamp.conf
 	99-samsung-gta8-gpu-devfreq.rules
+	powerdevilrc
 	ucm-samsung-gta8.conf
 	ucm-HiFi.conf
 "
@@ -51,8 +50,6 @@ package() {
 		"$pkgdir/usr/lib/systemd/system/sprd-bt.service"
 	install -Dm644 "$srcdir/80-device-samsung-gta8.preset" \
 		"$pkgdir/usr/lib/systemd/system-preset/80-device-samsung-gta8.preset"
-	install -Dm644 "$srcdir/20-gta8-uclamp.conf" \
-		"$pkgdir/usr/lib/systemd/system/user@.service.d/20-gta8-uclamp.conf"
 	install -Dm644 "$srcdir/99-samsung-gta8-gpu-devfreq.rules" \
 		"$pkgdir/usr/lib/udev/rules.d/99-samsung-gta8-gpu-devfreq.rules"
 	install -Dm644 "$srcdir/ucm-samsung-gta8.conf" \
@@ -76,6 +73,8 @@ plasma_mobile() {
 	replaces_priority=100
 	install -Dm644 "$srcdir/org.kde.plasma.mobile.homescreen.folio.js" \
 		"$subpkgdir/usr/share/plasma/look-and-feel/org.kde.breeze.mobile/contents/plasmoidsetupscripts/org.kde.plasma.mobile.homescreen.folio.js"
+	install -Dm644 "$srcdir/powerdevilrc" \
+		"$subpkgdir/etc/xdg/powerdevilrc"
 }
 
 sha512sums="
@@ -87,8 +86,8 @@ fb3038a0e3b140fc67b1034dc421b0221ae64f54c07c0db7cc853a70d50e4702a8de4176c1e9e7f8
 f4acefed0ba302d2c4de5fdbe8dd113fe9239ae7434cdc97e76282e668249274da102b9309f4c7b0ef518e66d7b65a0885640f0788b5d4a56afe04ccbe0aef9b  sprd-bt-attach.c
 43100b8c33f9e468c1d63ac7b832bc308d901d7764699a7a7ccb0427fc1952bcb5451a198aa05193572636793f293242a309336fa6fc1a7b63e9f051f8cce90f  sprd-bt.service
 9864a878011fdfb837d38c50b0d1b8d67c231eb097dd06c78f97d5978e040615a1efddbf237d35b5179a438b9a88b3f71762de27ad4b6775e3e83018b0f1aab6  80-device-samsung-gta8.preset
-3f406b64a5781ec0e2856d3661b943fbec190c43ceb5fac6c020e092c6e4b5d61745ce2d8cbf97a6947afd2834130f77254aeb76d8997b3a1cf295f1a045ac35  20-gta8-uclamp.conf
 d136b8d715593c63510c01ce3cdd7eb5102afaafe7a9f36c12ba5bfe406f266b4c1cce788c2f5b124da06c9edfbbb5de5a1a5092a77faf04bdd61633e8500701  99-samsung-gta8-gpu-devfreq.rules
+d169a2aa4ba5e58b911fb0154543cdadd1d80a6e4308b27f40b0a2648b0670e73df27493e019e6c62ac3a6ceb94e98827cf636743a2035f0dda991376a658ec6  powerdevilrc
 6ec67ba25e01fc9c28cf5cf458533b87b6efb12508f0b26ace151dbd36fc3c3a81dec046ce2145bcb3720ffd493c073f81d167c9a3ade43f5af73c8634828b09  ucm-samsung-gta8.conf
 0707700d7e2fbdb790c8ad94b64e64876abd1ea4f85ab6815c1784611b756fd7e0daf7a3989e7fa3a99afef20fcaf5be2359484087e686390ba771e51aa127d3  ucm-HiFi.conf
 "
